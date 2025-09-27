@@ -6,7 +6,7 @@ menu:
 title: PyTorch
 weight: 1
 ---
-{{< cta-button colabLink="https://colab.research.google.com/github/wandb/examples/blob/master/colabs/pytorch/Simple_PyTorch_Integration.ipynb" >}}
+
 
 Use [W&B](https://wandb.ai) for machine learning experiment tracking, dataset versioning, and project collaboration.
 
@@ -14,42 +14,27 @@ Use [W&B](https://wandb.ai) for machine learning experiment tracking, dataset ve
 
 ## What this notebook covers
 
-We show you how to integrate W&B with your PyTorch code to add experiment tracking to your pipeline.
+In this tutorial, you learn how to integrate W&B with your PyTorch code to add experiment tracking to your pipeline.
+This tutorial uses Google Colab. For general information about this service, see [Google Colaboratory ](https://colab.google/).
+{{< cta-button colabLink="https://colab.research.google.com/github/wandb/examples/blob/master/colabs/pytorch/Simple_PyTorch_Integration.ipynb" >}}
+You can also follow along with a [video tutorial](https://wandb.me/pytorch-video). 
 
-{{< img src="/images/tutorials/pytorch.png" alt="PyTorch and W&B integration diagram" >}}
+To add W&B experiment tracking to your pipeline, you'll go through these steps:
+1. General setup
+2. Install W&B
+3. Import W&B and log in
+4. Track metadata and hyperparameters with `wandb.init`
+5. Define data loading and the model
+6. Log gradients and metrics with `run.watch` and `run.log`
+7. Optional: Save the model with `run.save`
+8. Run training and explore metrics in W&B
 
-```python
-# import the library
-import wandb
 
-# start a new experiment
-with wandb.init(project="new-sota-model") as run:
- 
-    # capture a dictionary of hyperparameters with config
-    run.config = {"learning_rate": 0.001, "epochs": 100, "batch_size": 128}
+## Step 1: General setup
 
-    # set up model and data
-    model, dataloader = get_model(), get_data()
-
-    # optional: track gradients
-    run.watch(model)
-
-    for batch in dataloader:
-    metrics = model.training_step()
-    # log metrics inside your training loop to visualize model performance
-    run.log(metrics)
-
-    # optional: save model at the end
-    model.to_onnx()
-    run.save("model.onnx")
-```
-
-Follow along with a [video tutorial](https://wandb.me/pytorch-video).
-
-**Note**: Sections starting with _Step_ are all you need to integrate W&B in an existing pipeline. The rest just loads data and defines a model.
-
-## Install, import, and log in
-
+To set up your Jupyter notebook for this tutorial, include the following code
+ to make your results reproducible.  This sets random seeds other behaviors to
+ get deterministic behavior out of the GPU.
 
 ```python
 import os
@@ -62,38 +47,38 @@ import torchvision
 import torchvision.transforms as transforms
 from tqdm.auto import tqdm
 
-# Ensure deterministic behavior
+# Ensure deterministic behavior.
 torch.backends.cudnn.deterministic = True
 random.seed(hash("setting random seeds") % 2**32 - 1)
 np.random.seed(hash("improves reproducibility") % 2**32 - 1)
 torch.manual_seed(hash("by removing stochasticity") % 2**32 - 1)
 torch.cuda.manual_seed_all(hash("so runs are repeatable") % 2**32 - 1)
 
-# Device configuration
+# Device configuration.
 device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
 
-# remove slow mirror from list of MNIST mirrors
+# Remove slow mirror from list of MNIST mirrors.
 torchvision.datasets.MNIST.mirrors = [mirror for mirror in torchvision.datasets.MNIST.mirrors
                                       if not mirror.startswith("http://yann.lecun.com")]
 ```
 
-### Step 0: Install W&B
+## Step 2: Install W&B
 
-To get started, we'll need to get the library.
-`wandb` is easily installed using `pip`.
-
+Install the `wandb` library using `pip`.
 
 ```python
 !pip install wandb onnx -Uq
 ```
 
-### Step 1: Import W&B and Login
+The `!` character at the beginning of the command tells a Jupyter notebook to
+ run the command in a shell.
 
-In order to log data to our web service,
-you'll need to log in.
+## Step 3: Import W&B and log in
 
-If this is your first time using W&B,
-you'll need to sign up for a free account at the link that appears.
+To log data to W&B's web service, you need to log in to your account.
+
+If this is your first time using W&B, sign up for a free account at the link 
+that appears.
 
 
 ```
@@ -102,30 +87,28 @@ import wandb
 wandb.login()
 ```
 
-## Define the Experiment and Pipeline
 
-### Track metadata and hyperparameters with `wandb.init`
 
-Programmatically, the first thing we do is define our experiment:
-what are the hyperparameters? what metadata is associated with this run?
+## Step 4: Track metadata and hyperparameters with `wandb.init`
 
-It's a pretty common workflow to store this information in a `config` dictionary
-(or similar object)
-and then access it as needed.
+The training pipeline begins by defining the experiment. Specify the 
+hyperparameters you want to use and any metadata that describes the run.
 
-For this example, we're only letting a few hyperparameters vary
-and hand-coding the rest.
-But any part of your model can be part of the `config`.
+A common approach is to store this information in a `config` dictionary (or a 
+similar object) so that you can access it consistently during training.
 
-We also include some metadata: we're using the MNIST dataset and a convolutional
-architecture. If we later work with, say,
-fully connected architectures on CIFAR in the same project,
-this will help us separate our runs.
+In this example, only a few hyperparameters vary, while the rest are fixed. 
+Any parameter in your model can be included in the `config`.
+
+The example also includes metadata, such as the dataset (MNIST) and the model
+ type (a convolutional neural network (CNN)). Adding this context makes it 
+ easier to compare runs later. For instance, you could distinguish runs that 
+ use fully connected architectures on CIFAR from runs that use CNNs on MNIST.
 
 
 ```python
 config = dict(
-    epochs=5,
+    epochs=5, 
     classes=10,
     kernels=[16, 32],
     batch_size=128,
@@ -134,70 +117,58 @@ config = dict(
     architecture="CNN")
 ```
 
-Now, let's define the overall pipeline,
-which is pretty typical for model-training:
+The following code defines a typical model-training pipeline with three phases:
 
-1. we first `make` a model, plus associated data and optimizer, then
-2. we `train` the model accordingly and finally
-3. `test` it to see how training went.
-
-We'll implement these functions below.
-
+1. Create the model, associated data, and optimizer using `make`.
+2. Train the model using `train`.
+3. Test the model using `test` to evaluate performance.
 
 ```python
 def model_pipeline(hyperparameters):
 
-    # tell wandb to get started
+    # Initialize W&B around your pipeline, passing in your configuration dictionary of hyperparameters. 
     with wandb.init(project="pytorch-demo", config=hyperparameters) as run:
-        # access all HPs through run.config, so logging matches execution.
+        # Access all hyperparameters through run.config to keep logging consistent.
         config = run.config
 
-        # make the model, data, and optimization problem
+        # Create the model, data, and optimizer.
         model, train_loader, test_loader, criterion, optimizer = make(config)
         print(model)
 
-        # and use them to train the model
+        # Train the model.
         train(model, train_loader, criterion, optimizer, config)
 
-        # and test its final performance
+        # Test the model.
         test(model, test_loader)
 
     return model
 ```
 
-The only difference here from a standard pipeline
-is that it all occurs inside the context of `wandb.init`.
-Calling this function sets up a line of communication
-between your code and our servers.
-
-Passing the `config` dictionary to `wandb.init`
-immediately logs all that information to us,
-so you'll always know what hyperparameter values
-you set your experiment to use.
-
-To ensure the values you chose and logged are always the ones that get used
-in your model, we recommend using the `run.config` copy of your object.
-Check the definition of `make` below to see some examples.
-
-> *Side Note*: We take care to run our code in separate processes,
-so that any issues on our end
-(such as if a giant sea monster attacks our data centers)
-don't crash your code.
-Once the issue is resolved, such as when the Kraken returns to the deep,
-you can log the data with `wandb sync`.
+This pipeline looks like a standard training loop, with one key difference: it
+ runs inside the context of `wandb.init`.
+- Calling `wandb.init` wraps the pipeline and connects your code to W&B servers.
+- Passing the `config` dictionary logs all hyperparameters for the run.
+- Using `run.config` ensures that the values you log are the values used during 
+training.
 
 
+**Note:** W&B runs code in separate processes so that issues on our end don't 
+stop your code from running.
+Once the issue is resolved, you can log the data with `wandb sync`.
+
+The following code defines `make` and uses the `config` object to get the 
+hyperparameters.
 ```python
 def make(config):
-    # Make the data
+    # Data preparation.
     train, test = get_data(train=True), get_data(train=False)
     train_loader = make_loader(train, batch_size=config.batch_size)
     test_loader = make_loader(test, batch_size=config.batch_size)
 
-    # Make the model
+    # Model initialization.
     model = ConvNet(config.kernels, config.classes).to(device)
 
-    # Make the loss and optimizer
+    # Loss function and optimizer setup.
     criterion = nn.CrossEntropyLoss()
     optimizer = torch.optim.Adam(
         model.parameters(), lr=config.learning_rate)
@@ -205,28 +176,27 @@ def make(config):
     return model, train_loader, test_loader, criterion, optimizer
 ```
 
-### Define the Data Loading and Model
+## Step 5: Define data loading and the model
 
-Now, we need to specify how the data is loaded and what the model looks like.
+Define how to load the dataset and how the model is structured. This logic is
+ independent of W&B.
 
-This part is very important, but it's
-no different from what it would be without `wandb`,
-so we won't dwell on it.
-
+Load a subset of MNIST and build a data loader:
 
 ```python
+# Return a subset of MNIST dataset by sampling every n-th element (where n is slice).
 def get_data(slice=5, train=True):
     full_dataset = torchvision.datasets.MNIST(root=".",
                                               train=train, 
                                               transform=transforms.ToTensor(),
                                               download=True)
-    #  equiv to slicing with [::slice] 
+    # Take next slice (equivalent to slicing with [::slice]) 
     sub_dataset = torch.utils.data.Subset(
       full_dataset, indices=range(0, len(full_dataset), slice))
     
     return sub_dataset
 
-
+# Return a DataLoader for the given dataset.
 def make_loader(dataset, batch_size):
     loader = torch.utils.data.DataLoader(dataset=dataset,
                                          batch_size=batch_size, 
@@ -235,15 +205,7 @@ def make_loader(dataset, batch_size):
     return loader
 ```
 
-Defining the model is normally the fun part.
-
-But nothing changes with `wandb`,
-so we're gonna stick with a standard ConvNet architecture.
-
-Don't be afraid to mess around with this and try some experiments --
-all your results will be logged on [wandb.ai](https://wandb.ai).
-
-
+Define a convolutional neural network for MNIST:
 
 
 ```python
@@ -271,34 +233,27 @@ class ConvNet(nn.Module):
         return out
 ```
 
-### Define Training Logic
+## Step 6: Log gradients and metrics with `run.watch` and `run.log`
 
-Moving on in our `model_pipeline`, it's time to specify how we `train`.
+Use `run.watch` to track gradients and model parameters during training. Call
+ it before starting the training loop. After that, training continues as 
+ usual: iterate over epochs and batches, run forward and backward passes, and
+ apply the optimizer.
 
-Two `wandb` functions come into play here: `watch` and `log`.
-
-## Track gradients with `run.watch()` and everything else with `run.log()`
-
-`run.watch` will log the gradients and the parameters of your model,
-every `log_freq` steps of training.
-
-All you need to do is call it before you start training.
-
-The rest of the training code remains the same:
-we iterate over epochs and batches,
-running forward and backward passes
-and applying our `optimizer`.
-
+Use `run.log` to record training metrics. Instead of printing values to the 
+terminal, pass them as key–value pairs in a dictionary. Optionally, include 
+the `step` to indicate the current training step.  
 
 ```python
 def train(model, loader, criterion, optimizer, config):
-    # Tell wandb to watch what the model gets up to: gradients, weights, and more.
+    # Initialize W&B for this training run. 
     run = wandb.init(project="pytorch-demo", config=config)
+	# Track gradients and parameters.
     run.watch(model, criterion, log="all", log_freq=10)
 
-    # Run training and track with wandb
+    # Run training and track with wandb.
     total_batches = len(loader) * config.epochs
-    example_ct = 0  # number of examples seen
+    example_ct = 0  # Number of examples seen.
     batch_ct = 0
     for epoch in tqdm(range(config.epochs)):
         for _, (images, labels) in enumerate(loader):
@@ -307,7 +262,7 @@ def train(model, loader, criterion, optimizer, config):
             example_ct +=  len(images)
             batch_ct += 1
 
-            # Report metrics every 25th batch
+            # Report metrics every 25th batch.
             if ((batch_ct + 1) % 25) == 0:
                 train_log(loss, example_ct, epoch)
 
@@ -315,71 +270,47 @@ def train(model, loader, criterion, optimizer, config):
 def train_batch(images, labels, model, optimizer, criterion):
     images, labels = images.to(device), labels.to(device)
     
-    # Forward pass ➡
+    # Forward pass.
     outputs = model(images)
     loss = criterion(outputs, labels)
     
-    # Backward pass ⬅
+    # Backward pass.
     optimizer.zero_grad()
     loss.backward()
 
-    # Step with optimizer
+    # Step with optimizer.
     optimizer.step()
 
     return loss
-```
-
-The only difference is in the logging code:
-where previously you might have reported metrics by printing to the terminal,
-now you pass the same information to `run.log()`.
-
-`run.log()` expects a dictionary with strings as keys.
-These strings identify the objects being logged, which make up the values.
-You can also optionally log which `step` of training you're on.
-
-> *Side Note*: I like to use the number of examples the model has seen,
-since this makes for easier comparison across batch sizes,
-but you can use raw steps or batch count. For longer training runs, it can also make sense to log by `epoch`.
-
-
-```python
+	
+	
 def train_log(loss, example_ct, epoch):
     with wandb.init(project="pytorch-demo") as run:
-        # Log the loss and epoch number
-        # This is where we log the metrics to W&B
+        # Log the dictionary of metrics to record for this step.
         run.log({"epoch": epoch, "loss": loss}, step=example_ct)
         print(f"Loss after {str(example_ct).zfill(5)} examples: {loss:.3f}")
 ```
+**Note:** In `run.log`, using the number of examples processed (`example_ct`)
+ often makes it easier to compare across batch sizes, but you can use raw 
+ steps or batch count. For long runs, you can also log by `epoch`.  
 
-### Define Testing Logic
+## Step 7: Optional: Save model with `run.save`
 
-Once the model is done training, we want to test it:
-run it against some fresh data from production, perhaps,
-or apply it to some hand-curated examples.
+You can optionally save the model's architecture and parameters to W&B.  For 
+example, this keeps track of which `.h5` or `.pb` values correspond to which 
+training run.
 
 
-
-## (Optional) Call `run.save()`
-
-This is also a great time to save the model's architecture
-and final parameters to disk.
-For maximum compatibility, we'll `export` our model in the
-[Open Neural Network eXchange (ONNX) format](https://onnx.ai/).
-
-Passing that filename to `run.save()` ensures that the model parameters
-are saved to W&B's servers: no more losing track of which `.h5` or `.pb`
-corresponds to which training runs.
-
-For more advanced `wandb` features for storing, versioning, and distributing
-models, check out our [Artifacts tools](https://www.wandb.com/artifacts).
-
+The following code exports the model in the [Open Neural Network eXchange 
+(ONNX) format](https://onnx.ai/) for maximum compatibility, then saves it 
+with `run.save`. 
 
 ```python
 def test(model, test_loader):
     model.eval()
 
     with wandb.init(project="pytorch-demo") as run:
-        # Run the model on some test examples
+        # Run the model on some test examples.
         with torch.no_grad():
             correct, total = 0, 0
             for images, labels in test_loader:
@@ -394,69 +325,81 @@ def test(model, test_loader):
             
             run.log({"test_accuracy": correct / total})
 
-        # Save the model in the exchangeable ONNX format
+        # Save the model in the exchangeable ONNX format.
         torch.onnx.export(model, images, "model.onnx")
         run.save("model.onnx")
 ```
 
-### Run training and watch your metrics live on wandb.ai
+For more advanced `wandb` features for storing, versioning, and distributing
+models, check out our [Artifacts tools](https://www.wandb.com/artifacts).
 
-Now that we've defined the whole pipeline and slipped in
-those few lines of W&B code,
-we're ready to run our fully tracked experiment.
+## Step 8: Run training and explore metrics in W&B
 
-We'll report a few links to you:
-our documentation,
-the Project page, which organizes all the runs in a project, and
-the Run page, where this run's results will be stored.
-
-Navigate to the Run page and check out these tabs:
-
-1. **Charts**, where the model gradients, parameter values, and loss are logged throughout training
-2. **System**, which contains a variety of system metrics, including Disk I/O utilization, CPU and GPU metrics (watch that temperature soar), and more
-3. **Logs**, which has a copy of anything pushed to standard out during training
-4. **Files**, where, once training is complete, you can click on the `model.onnx` to view our network with the [Netron model viewer](https://github.com/lutzroeder/netron).
-
-Once the run in finished, when the `with wandb.init` block exits,
-we'll also print a summary of the results in the cell output.
-
+With the pipeline defined, you can now run a fully tracked experiment. 
 
 ```python
-# Build, train and analyze the model with the pipeline
+# Build, train and analyze the model with the pipeline.
 model = model_pipeline(config)
 ```
+When the `with wandb.init` block exits, W&B prints a summary of the results in
+ the notebook cell output. This includes W&B links to the documentation, the 
+ project page (which organizes runs), and the run page (which stores results).  
 
-### Test Hyperparameters with Sweeps
+Click the link to open the run page, and explore these tabs on the dashboard:  
 
-We only looked at a single set of hyperparameters in this example.
-But an important part of most ML workflows is iterating over
-a number of hyperparameters.
+- **Charts**: Track gradients, parameter values, and loss during training.  
+- **System**: View system metrics such as disk I/O, CPU usage, and GPU 
+utilization.  
+- **Logs**: Review console output captured during training.  
+- **Files**: Access artifacts such as `model.onnx`. Once training is complete,
+ you can open the model with the 
+ [Netron viewer](https://github.com/lutzroeder/netron).  
 
-You can use W&B Sweeps to automate hyperparameter testing and explore the space of possible models and optimization strategies.
+The following image shows an example W&B dashboard for a training run:
+{{< img src="/images/tutorials/pytorch.png" alt="W&B dashboard showing results for training run." >}}
 
-Check out a [Colab notebook demonstrating hyperparameter optimization using W&B Sweeps](https://wandb.me/sweeps-colab).
+This completes the tutorial to integrate W&B with your PyTorch code to add 
+experiment tracking to your pipeline. 
 
-Running a hyperparameter sweep with W&B is very easy. There are just 3 simple steps:
+## Test Hyperparameters with Sweeps
 
-1. **Define the sweep:** We do this by creating a dictionary or a [YAML file]({{< relref "/guides/models/sweeps/define-sweep-configuration" >}}) that specifies the parameters to search through, the search strategy, the optimization metric et all.
+This tutorial only used a single set of hyperparameters. However, an important
+ part of most ML workflows is iterating over a number of hyperparameters.  You
+ can use W&B Sweeps to automate hyperparameter testing and explore the space 
+ of possible models and optimization strategies.
 
-2. **Initialize the sweep:** 
+To run a hyperparameter sweep with W&B, do the following:
+
+1. Define the sweep. Create a 
+[sweep configuration]({{< relref "/guides/models/sweeps/define-sweep-configuration" >}}).  
+Your sweep configuration defines qualities of your sweep search such as the 
+parameters to search, the search strategy, and the optimization metric.
+
+2. Initialize the sweep. 
 `sweep_id = wandb.sweep(sweep_config)`
 
-3. **Run the sweep agent:** 
+3. Run the sweep agent. 
 `wandb.agent(sweep_id, function=train)`
 
-That's all there is to running a hyperparameter sweep.
+For a tutorial on running a hyperparameter sweep with W&B, see 
+[Organizing hyperparameter sweeps in PyTorch with W&B](https://wandb.me/sweeps-colab).
 
-{{< img src="/images/tutorials/pytorch-2.png" alt="PyTorch training dashboard" >}}
+{{< img src="/images/tutorials/pytorch-2.png" alt="PyTorch training dashboard showing sweeps" >}}
 
 
 ## Example Gallery
 
-Explore examples of projects tracked and visualized with W&B in our [Gallery →](https://app.wandb.ai/gallery).
+Explore examples of projects tracked and visualized with W&B in our 
+[Gallery](https://app.wandb.ai/gallery).
 
 ## Advanced Setup
-1. [Environment variables]({{< relref "/guides/hosting/env-vars/" >}}): Set API keys in environment variables so you can run training on a managed cluster.
-2. [Offline mode]({{< relref "/support/kb-articles/run_wandb_offline.md" >}}): Use `dryrun` mode to train offline and sync results later.
-3. [On-prem]({{< relref "/guides/hosting/hosting-options/self-managed" >}}): Install W&B in a private cloud or air-gapped servers in your own infrastructure. We have local installations for everyone from academics to enterprise teams.
-4. [Sweeps]({{< relref "/guides/models/sweeps/" >}}): Set up hyperparameter search quickly with our lightweight tool for tuning.
+W&B also provides options for specialized training environments and workflows:  
+- [Environment variables]({{< relref "/guides/hosting/env-vars/" >}}): Set API 
+keys in environment variables so you can run training on a managed cluster.
+- [Offline mode]({{< relref "/support/kb-articles/run_wandb_offline.md" >}}): Use
+ `dryrun` mode to train offline and sync results later.
+- [On-prem]({{< relref "/guides/hosting/hosting-options/self-managed" >}}): 
+Install W&B in a private cloud or air-gapped servers in your own infrastructure.
+ We have local installations for everyone from academics to enterprise teams.
+- [Sweeps]({{< relref "/guides/models/sweeps/" >}}): Set up hyperparameter 
+search quickly with the lightweight tuning tool.
